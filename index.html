@@ -260,7 +260,7 @@ $('thr').addEventListener('input',e=>$('thrV').textContent=e.target.value);
 $('cz').addEventListener('input',preview);
 
 /* ---------- analysis ---------- */
-const sleep=()=>new Promise(r=>requestAnimationFrame(r));
+const mc=new MessageChannel(),q=[];mc.port1.onmessage=()=>{const f=q.shift();f&&f()};const sleep=()=>new Promise(r=>{q.push(r);mc.port2.postMessage(0)});
 $('go').addEventListener('click',run);
 async function run(){
   if(S.busy)return;S.busy=true;$('go').disabled=true;
