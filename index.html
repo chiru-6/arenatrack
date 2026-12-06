@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArenaTrack</title>
+<meta name="description" content="Open-field video tracking in the browser: distance, speed, center time, immobility, heatmaps and CSV export. Videos never leave your computer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical, precise lab instrument; calm and exact.
+   IDEA: an infrared-backlit tracking rig: a bright acrylic arena seen from above, the animal a dark silhouette, the trail drawn in signal red.
+   PICTURE: the live arena canvas itself, large, with the tracked point and trail drawn as it runs.
+   COLOUR and TYPE: white acrylic ground, near-black ink, signal red accent, one grey; Archivo wide for titles and numerals.
+   LAYOUT: tool first (arena left, controls right), results band below with big numerals, then figures and method notes. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1011);--ink:light-dark(#141414,#ececec);--mute:light-dark(#5c5f63,#a3a7ad);--line:light-dark(#dedfe1,#2b2e32);--panel:light-dark(#f4f4f2,#17191b);--red:light-dark(#d7262d,#ff4b51);--arena:light-dark(#eceae4,#d9d7d0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-stretch:112%;font-weight:800;line-height:1.05;text-wrap:balance;margin:0}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+button,select,input{font:inherit;font-size:16px;color:inherit}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-top:8px solid var(--ink)}
+.top{display:flex;flex-wrap:wrap;gap:12px 32px;align-items:end;justify-content:space-between}
+.top h1{font-size:clamp(36px,6vw,52px)}
+.top h1 span{color:var(--red)}
+.top p{margin:8px 0 0;max-width:62ch;color:var(--mute)}
+.by{font-size:14px;color:var(--mute);text-align:right}
+.by a{color:var(--ink)}
+</style>
+<header class="band" style="padding-bottom:20px">
+  <div class="wrap top">
+    <div>
+      <h1>Arena<span>Track</span></h1>
+      <p>Open-field video tracking that runs entirely in your browser. Load a top-down video of an animal in an arena, and get distance, speed, center time, immobility, a heatmap and a frame-by-frame CSV. Videos never leave your computer.</p>
+    </div>
+    <div class="by">Built by Chirandan Raaman Murugan<br><a href="https://portfolio-delta-black-88.vercel.app/">Portfolio</a> · <a href="https://github.com/chiru-6">GitHub</a></div>
+  </div>
+</header>
+
+<style>
+.tool{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.stage{background:#2b2d30;border-radius:6px;padding:10px;position:relative}
+.stage canvas{display:block;width:100%;height:auto;border-radius:3px;touch-action:none;cursor:crosshair;background:#1d1e20}
+.cap{font-size:14px;color:var(--mute);margin-top:8px}
+.ctl{display:grid;gap:16px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{min-height:44px;border:1.5px solid var(--ink);background:transparent;border-radius:4px;padding:8px 14px;font-weight:600;cursor:pointer}
+.btn.pri{background:var(--red);border-color:var(--red);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.on{background:var(--ink);color:var(--bg)}
+label.f{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+label.f b{color:var(--ink);font-weight:600}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+input[type=number],select{min-height:44px;border:1.5px solid var(--line);border-radius:4px;padding:6px 10px;background:var(--bg);width:100%}
+input[type=range]{width:100%;accent-color:var(--red);min-height:32px}
+.file{position:relative}.file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.prog{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.prog i{display:block;height:100%;width:0;background:var(--red);transition:width .2s}
+.status{font-size:14px;min-height:1.5em;color:var(--mute)}
+@media(max-width:820px){.tool{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" style="padding-top:8px">
+  <div class="wrap tool">
+    <div>
+      <div class="stage"><canvas id="stage" width="360" height="360" aria-label="Arena view with tracked animal"></canvas></div>
+      <div class="cap" id="cap">Demo arena: a simulated mouse with a known true path. Drag on the arena to set the analysis area.</div>
+    </div>
+    <div class="ctl">
+      <div>
+        <div class="seg">
+          <button class="btn on" id="srcDemo" type="button">Demo mouse</button>
+          <span class="btn file" role="button" id="srcVidWrap">Load video<input type="file" id="vidIn" accept="video/*" aria-label="Load a video file"></span>
+        </div>
+      </div>
+      <div class="row2">
+        <label class="f"><b>Arena width (cm)</b><input type="number" id="aw" value="40" min="5" max="500" step="1"></label>
+        <label class="f"><b>Arena height (cm)</b><input type="number" id="ah" value="40" min="5" max="500" step="1"></label>
+      </div>
+      <div class="row2">
+        <label class="f"><b>Animal vs floor</b><select id="pol"><option value="dark">Darker than floor</option><option value="light">Lighter than floor</option></select></label>
+        <label class="f"><b>Analysis rate</b><select id="fps"><option>5</option><option selected>10</option><option>15</option><option>25</option></select></label>
+      </div>
+      <label class="f"><b>Detection threshold: <span id="thrV">35</span></b><input type="range" id="thr" min="8" max="120" value="35"></label>
+      <div class="row2">
+        <label class="f"><b>Center zone (% of width)</b><input type="number" id="cz" value="50" min="10" max="90" step="5"></label>
+        <label class="f"><b>Immobile below (cm/s)</b><input type="number" id="imm" value="2" min="0.2" max="20" step="0.1"></label>
+      </div>
+      <button class="btn pri" id="go" type="button">Run analysis</button>
+      <div class="prog" aria-hidden="true"><i id="bar"></i></div>
+      <div class="status" id="status" role="status">Ready. Press Run analysis to track the demo mouse.</div>
+    </div>
+  </div>
+</section>
+
+<style>
+.res{border-top:1px solid var(--line)}
+.res h2{font-size:clamp(28px,4vw,40px);margin-bottom:6px}
+.lead{color:var(--mute);margin:0 0 24px;max-width:70ch}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:3px solid var(--ink)}
+.kpi{padding:14px 16px 14px 0;border-bottom:1px solid var(--line)}
+.kpi .v{font-stretch:112%;font-weight:800;font-size:clamp(28px,3.4vw,40px);line-height:1.1;white-space:nowrap}
+.kpi .v small{font-size:16px;font-weight:600;margin-left:4px;color:var(--mute)}
+.kpi .l{font-size:14px;color:var(--mute)}
+.kpi.acc .v{color:var(--red)}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:32px}
+.figs h3,.spd h3{font-size:18px;font-stretch:100%;font-weight:700;margin-bottom:8px}
+.figs canvas{width:100%;height:auto;display:block;background:var(--panel);border-radius:4px}
+.legend{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:6px;gap:8px}
+.ramp{flex:1;height:10px;border-radius:5px;align-self:center}
+.spd{margin-top:32px}.fig{position:relative;height:240px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.exp{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px;align-items:center}
+.empty{padding:28px;border:1.5px dashed var(--line);border-radius:6px;color:var(--mute);text-align:center}
+@media(max-width:600px){.figs{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="band res" id="results">
+  <div class="wrap">
+    <h2 id="rTitle">Results</h2>
+    <p class="lead" id="rLead">Run an analysis to see the animal's activity and anxiety-related measures here.</p>
+    <div id="rBody"><div class="empty">No analysis yet.</div></div>
+  </div>
+</section>
+
+<style>
+.notes{background:var(--panel)}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px}
+.cols h3{font-size:18px;font-stretch:100%;font-weight:700;margin-bottom:6px}
+.cols p{margin:0;color:var(--mute);font-size:16px}
+footer{font-size:14px;color:var(--mute)}footer a{color:var(--ink)}
+@media(max-width:820px){.cols{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band notes">
+  <div class="wrap">
+    <h2 style="font-size:clamp(26px,3.4vw,36px);margin-bottom:22px">How it works</h2>
+    <div class="cols">
+      <div><h3>Background subtraction</h3><p>ArenaTrack builds an empty-arena image from the median of frames sampled across the video, then marks pixels that differ from it by more than the threshold. The largest connected blob inside the analysis area is the animal, and its centroid is its position. A strong, even contrast between animal and floor, like infrared backlighting, makes this far more reliable.</p></div>
+      <div><h3>Measures</h3><p>Positions are converted to centimetres from the arena size and lightly smoothed. Distance sums the steps between tracked frames. Time in center uses a central square of the chosen width, the classic open-field index of exploration versus wall-hugging (thigmotaxis). Immobility counts frames below the speed threshold.</p></div>
+      <div><h3>Checking the tracker</h3><p>The demo mouse follows a simulated path with known true positions, drawn with sensor noise, so ArenaTrack reports its own error in centimetres and the share of frames tracked. Frames with no valid blob are reported as lost rather than guessed. This is a portfolio demonstration, not validated lab software.</p></div>
+    </div>
+  </div>
+</section>
+<footer class="band" style="padding-top:20px;padding-bottom:28px"><div class="wrap">ArenaTrack · built by Chirandan Raaman Murugan, MS Computer Science, Texas Tech University · <a href="https://portfolio-delta-black-88.vercel.app/">portfolio-delta-black-88.vercel.app</a></div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const stage=$('stage'),ctx=stage.getContext('2d',{willReadFrequently:true});
+const S={mode:'demo',video:null,url:null,roi:null,W:360,H:360,busy:false,res:null};
+
+/* ---------- seeded random ---------- */
+function rng(seed){let s=seed>>>0;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+function gauss(r){let u=0,v=0;while(!u)u=r();while(!v)v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v)}
+
+/* ---------- demo mouse simulation ---------- */
+const DEMO={sec:90,pad:30};
+function simulate(fps){
+  const r=rng(20261205),n=Math.round(DEMO.sec*fps),dt=1/fps,A=40;
+  let x=20,y=20,th=0.6,v=0,mode='walk',left=2,out=[];
+  for(let i=0;i<n;i++){
+    left-=dt;
+    if(left<=0){const p=r();mode=p<0.22?'pause':p<0.3?'dash':'walk';left=mode==='pause'?1+r()*3:1.5+r()*4}
+    const target=mode==='pause'?0:mode==='dash'?26:9+r()*5;
+    v+=(target-v)*Math.min(1,dt*3);
+    const dw=Math.min(x,A-x,y,A-y);
+    if(dw<6){const wx=x<A-x?-1:1,wy=y<A-y?-1:1;const along=Math.min(x,A-x)<Math.min(y,A-y)?Math.atan2(Math.sign(Math.sin(th))||1,0):Math.atan2(0,Math.sign(Math.cos(th))||1);let d=along-th;d=Math.atan2(Math.sin(d),Math.cos(d));th+=d*dt*2.2}
+    else{const tx=x<A/2?0:A,ty=y<A/2?0:A;const to=Math.abs(x-tx)<Math.abs(y-ty)?Math.atan2(0,tx-x):Math.atan2(ty-y,0);let d=to-th;d=Math.atan2(Math.sin(d),Math.cos(d));th+=d*dt*0.7}
+    th+=gauss(r)*dt*(mode==='pause'?0.3:2.4);
+    x+=Math.cos(th)*v*dt;y+=Math.sin(th)*v*dt;
+    const m=3;if(x<m){x=m;th=Math.PI-th}if(x>A-m){x=A-m;th=Math.PI-th}if(y<m){y=m;th=-th}if(y>A-m){y=A-m;th=-th}
+    out.push({x,y,th});
+  }
+  return out;
+}
+function drawDemo(c,p,r){
+  const pad=DEMO.pad,side=S.W-2*pad,k=side/40;
+  c.fillStyle='#3b3d40';c.fillRect(0,0,S.W,S.H);
+  const g=c.createRadialGradient(S.W/2,S.H/2,20,S.W/2,S.H/2,side*0.75);g.addColorStop(0,'#f2f1ec');g.addColorStop(1,'#d9d7cf');
+  c.fillStyle=g;c.fillRect(pad,pad,side,side);
+  c.strokeStyle='#9a9890';c.lineWidth=3;c.strokeRect(pad,pad,side,side);
+  if(!p)return;
+  const X=pad+p.x*k,Y=pad+p.y*k;
+  c.save();c.translate(X,Y);c.rotate(p.th);
+  c.strokeStyle='rgba(60,55,55,.55)';c.lineWidth=1.6;c.beginPath();c.moveTo(-3.3*k,0);c.quadraticCurveTo(-5.5*k,1.2*k,-7.5*k,0.2*k);c.stroke();
+  c.fillStyle='#2c2a2a';c.beginPath();c.ellipse(0,0,3.4*k,1.6*k,0,0,7);c.fill();
+  c.beginPath();c.ellipse(3.3*k,0,1.4*k,1.05*k,0,0,7);c.fill();
+  c.restore();
+  if(r){const im=c.getImageData(0,0,S.W,S.H),d=im.data;for(let i=0;i<d.length;i+=4){const n=(r()-0.5)*22;d[i]+=n;d[i+1]+=n;d[i+2]+=n}c.putImageData(im,0,0)}
+}
+
+/* ---------- frame sources ---------- */
+function seek(v,t){return new Promise(res=>{const h=()=>{v.removeEventListener('seeked',h);res()};v.addEventListener('seeked',h);v.currentTime=Math.min(t,Math.max(0,v.duration-0.001))})}
+async function grab(i,fps,truth,noise){
+  if(S.mode==='demo'){drawDemo(ctx,truth[i],noise)}
+  else{await seek(S.video,i/fps);ctx.drawImage(S.video,0,0,S.W,S.H)}
+  return ctx.getImageData(0,0,S.W,S.H).data;
+}
+function gray(d,out){for(let i=0,j=0;j<out.length;i+=4,j++)out[j]=0.299*d[i]+0.587*d[i+1]+0.114*d[i+2];return out}
+
+/* ---------- tracker ---------- */
+function track(g,bg,roi,thr,dark,lab,stack){
+  const W=S.W;lab.fill(0);let best=0,bx=0,by=0,id=0;
+  const x0=Math.max(0,roi.x|0),y0=Math.max(0,roi.y|0),x1=Math.min(W,(roi.x+roi.w)|0),y1=Math.min(S.H,(roi.y+roi.h)|0);
+  const on=p=>(dark?bg[p]-g[p]:g[p]-bg[p])>thr;
+  for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+    const p=y*W+x;if(lab[p]||!on(p))continue;
+    id++;let sp=0,a=0,sx=0,sy=0;stack[sp++]=p;lab[p]=id;
+    while(sp){const q=stack[--sp],qx=q%W,qy=(q-qx)/W;a++;sx+=qx;sy+=qy;
+      if(qx>x0&&!lab[q-1]&&on(q-1)){lab[q-1]=id;stack[sp++]=q-1}
+      if(qx<x1-1&&!lab[q+1]&&on(q+1)){lab[q+1]=id;stack[sp++]=q+1}
+      if(qy>y0&&!lab[q-W]&&on(q-W)){lab[q-W]=id;stack[sp++]=q-W}
+      if(qy<y1-1&&!lab[q+W]&&on(q+W)){lab[q+W]=id;stack[sp++]=q+W}}
+    if(a>best){best=a;bx=sx/a;by=sy/a}
+  }
+  return{area:best,x:bx,y:by};
+}
+
+/* ---------- stage overlay & ROI ---------- */
+function defaultRoi(){return S.mode==='demo'?{x:DEMO.pad,y:DEMO.pad,w:S.W-2*DEMO.pad,h:S.H-2*DEMO.pad}:{x:S.W*0.05,y:S.H*0.05,w:S.W*0.9,h:S.H*0.9}}
+function overlay(trail,pt){
+  const r=S.roi;ctx.save();ctx.setLineDash([6,5]);ctx.strokeStyle='#ff4b51';ctx.lineWidth=2;ctx.strokeRect(r.x,r.y,r.w,r.h);
+  const cz=+$('cz').value/100,cw=r.w*cz,ch=r.h*cz;ctx.strokeStyle='rgba(255,75,81,.55)';ctx.lineWidth=1.2;ctx.strokeRect(r.x+(r.w-cw)/2,r.y+(r.h-ch)/2,cw,ch);ctx.restore();
+  if(trail&&trail.length>1){ctx.strokeStyle='rgba(215,38,45,.75)';ctx.lineWidth=1.6;ctx.beginPath();let st=false;for(const p of trail){if(!p){st=false;continue}st?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y);st=true}ctx.stroke()}
+  if(pt){ctx.fillStyle='#ff4b51';ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(pt.x,pt.y,5,0,7);ctx.fill();ctx.stroke()}
+}
+async function preview(){
+  if(S.busy)return;
+  if(S.mode==='demo'){const t=simulate(10);drawDemo(ctx,t[0],null)}
+  else if(S.video){await seek(S.video,Math.min(1,S.video.duration/2));ctx.drawImage(S.video,0,0,S.W,S.H)}
+  overlay();
+}
+let drag=null;
+function toPx(e){const b=stage.getBoundingClientRect();return{x:(e.clientX-b.left)*S.W/b.width,y:(e.clientY-b.top)*S.H/b.height}}
+stage.addEventListener('pointerdown',e=>{if(S.busy)return;drag=toPx(e);stage.setPointerCapture(e.pointerId)});
+stage.addEventListener('pointermove',e=>{if(!drag)return;const p=toPx(e);const r={x:Math.min(drag.x,p.x),y:Math.min(drag.y,p.y),w:Math.abs(p.x-drag.x),h:Math.abs(p.y-drag.y)};if(r.w>20&&r.h>20){S.roi=r;preview()}});
+stage.addEventListener('pointerup',()=>{drag=null});
+
+/* ---------- sources ---------- */
+function setSize(w,h){S.W=w;S.H=h;stage.width=w;stage.height=h}
+$('srcDemo').addEventListener('click',()=>{if(S.busy)return;S.mode='demo';setSize(360,360);S.roi=defaultRoi();$('srcDemo').classList.add('on');$('srcVidWrap').classList.remove('on');$('aw').value=40;$('ah').value=40;$('pol').value='dark';$('cap').textContent='Demo arena: a simulated mouse with a known true path. Drag on the arena to set the analysis area.';$('status').textContent='Ready. Press Run analysis to track the demo mouse.';preview()});
+$('vidIn').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f||S.busy)return;
+  if(S.url)URL.revokeObjectURL(S.url);S.url=URL.createObjectURL(f);
+  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=S.url;
+  $('status').textContent='Loading video…';
+  v.addEventListener('loadeddata',()=>{
+    S.video=v;S.mode='video';const w=Math.min(400,v.videoWidth||400),h=Math.round(w*(v.videoHeight||400)/(v.videoWidth||400));setSize(w,h);S.roi=defaultRoi();
+    $('srcVidWrap').classList.add('on');$('srcDemo').classList.remove('on');
+    $('cap').textContent=f.name+' · '+v.duration.toFixed(1)+' s. Drag on the frame to draw the arena floor, then set its real size.';
+    $('status').textContent='Video loaded. Draw the arena, check the settings, then Run analysis.';preview()},{once:true});
+  v.addEventListener('error',()=>{$('status').textContent='This browser could not read that video. Try an MP4 (H.264) or WebM file.'},{once:true});
+});
+$('thr').addEventListener('input',e=>$('thrV').textContent=e.target.value);
+$('cz').addEventListener('input',preview);
+
+/* ---------- analysis ---------- */
+const sleep=()=>new Promise(r=>requestAnimationFrame(r));
+$('go').addEventListener('click',run);
+async function run(){
+  if(S.busy)return;S.busy=true;$('go').disabled=true;
+  try{
+    const fps=+$('fps').value,thr=+$('thr').value,dark=$('pol').value==='dark',aw=+$('aw').value||40,ah=+$('ah').value||40;
+    const dur=S.mode==='demo'?DEMO.sec:S.video.duration,n=Math.max(2,Math.floor(dur*fps));
+    const truth=S.mode==='demo'?simulate(fps):null,noise=S.mode==='demo'?rng(7):null;
+    const N=S.W*S.H,g=new Float32Array(N),bg=new Float32Array(N),lab=new Int32Array(N),stack=new Int32Array(N);
+    // background: median of sampled frames
+    $('status').textContent='Building empty-arena background…';
+    const K=Math.min(25,n),samples=[];
+    for(let k=0;k<K;k++){const i=Math.floor((k+0.5)*n/K);samples.push(gray(await grab(i,fps,truth,noise),new Float32Array(N)));$('bar').style.width=(k/K*15)+'%';if(k%5===0)await sleep()}
+    const col=new Float32Array(K);for(let p=0;p<N;p++){for(let k=0;k<K;k++)col[k]=samples[k][p];col.sort();bg[p]=col[K>>1]}
+    const r=S.roi,minA=Math.max(12,r.w*r.h*0.0015),pts=[],trail=[];
+    for(let i=0;i<n;i++){
+      const d=await grab(i,fps,truth,noise);gray(d,g);
+      const t=track(g,bg,r,thr,dark,lab,stack);
+      const ok=t.area>=minA;const px=ok?{x:t.x,y:t.y}:null;
+      pts.push(ok?{x:(t.x-r.x)/r.w*aw,y:(t.y-r.y)/r.h*ah}:null);
+      trail.push(px);if(trail.length>fps*8)trail.shift();
+      if(i%2===0||i===n-1){overlay(trail,px);$('bar').style.width=(15+85*(i+1)/n)+'%';$('status').textContent='Tracking frame '+(i+1)+' of '+n+'…';await sleep()}
+    }
+    S.res=analyze(pts,fps,aw,ah,truth);render(S.res);
+    $('status').textContent='Done. '+n+' frames analysed at '+fps+' fps.';
+  }catch(err){$('status').textContent='Something went wrong: '+err.message}
+  finally{S.busy=false;$('go').disabled=false}
+}
+function analyze(raw,fps,aw,ah,truth){
+  const n=raw.length,pts=raw.map((p,i)=>{if(!p)return null;let sx=0,sy=0,c=0;for(let j=i-1;j<=i+1;j++){const q=raw[j];if(q){sx+=q.x;sy+=q.y;c++}}return{x:sx/c,y:sy/c}});
+  const cz=+$('cz').value/100,mx=aw*(1-cz)/2,my=ah*(1-cz)/2,imm=+$('imm').value;
+  let dist=0,cen=0,ent=0,immF=0,trk=0,prevC=null,maxJump=60/fps*2;
+  const spd=new Array(n).fill(null);
+  for(let i=0;i<n;i++){const p=pts[i];if(!p)continue;trk++;
+    const q=pts[i-1];if(q){const s=Math.hypot(p.x-q.x,p.y-q.y);if(s<maxJump){dist+=s;spd[i]=s*fps}}
+    const c=p.x>mx&&p.x<aw-mx&&p.y>my&&p.y<ah-my;if(c)cen++;if(c&&prevC===false)ent++;prevC=c}
+  const sm=spd.map((v,i)=>{let s=0,c=0;for(let j=i-2;j<=i+2;j++)if(spd[j]!=null){s+=spd[j];c++}return c?s/c:null});
+  for(const v of sm)if(v!=null&&v<imm)immF++;
+  const dur=n/fps,res={n,fps,aw,ah,mx,my,pts,sm,dur,dist,trk,cen,ent,immF};
+  if(truth){let td=0;for(let i=1;i<n;i++)td+=Math.hypot(truth[i].x-truth[i-1].x,truth[i].y-truth[i-1].y);const e=[];for(let i=0;i<n;i++)if(raw[i])e.push(Math.hypot(raw[i].x-truth[i].x,raw[i].y-truth[i].y));e.sort((a,b)=>a-b);res.err={trueDist:td,mean:e.reduce((a,b)=>a+b,0)/(e.length||1),p95:e[Math.floor(e.length*0.95)]||0}}
+  return res;
+}
+
+/* ---------- results ---------- */
+const f1=v=>v.toFixed(1);
+function render(R){
+  const tt=R.trk/R.n,cpct=R.cen/(R.trk||1)*100,mean=R.dist/((R.trk/R.fps)||1);
+  $('rTitle').textContent=(S.mode==='demo'?'Demo mouse: ':'')+f1(R.dist/100)+' m travelled, '+f1(cpct)+'% of time in the center';
+  $('rLead').textContent='Over '+f1(R.dur)+' s of video, the animal spent '+f1(100-cpct)+'% of its tracked time near the walls. In the open-field test, low center time is commonly read as more anxiety-like behavior.';
+  if(R.err)$('rLead').textContent+=' Against the known true path, the tracker was off by '+R.err.mean.toFixed(2)+' cm on average (95% of frames within '+R.err.p95.toFixed(2)+' cm).';
+  const k=[[f1(R.dist),'cm','Total distance'],[f1(mean),'cm/s','Mean speed (tracked)'],[f1(cpct),'%','Time in center'],[R.ent,'','Center entries'],[f1(R.immF/R.fps),'s','Immobile time'],[f1(tt*100),'%','Frames tracked']];
+  if(R.err)k.push([R.err.mean.toFixed(2),'cm','Mean tracking error','acc']);if(R.err)k.splice(1,0,[f1(R.err.trueDist),'cm','True distance (demo)']);
+  $('rBody').innerHTML='<div class="kpis">'+k.map(x=>'<div class="kpi '+(x[3]||'')+'"><div class="v">'+x[0]+(x[1]?'<small>'+x[1]+'</small>':'')+'</div><div class="l">'+x[2]+'</div></div>').join('')+'</div>'+
+  '<div class="figs"><div><h3>Path, early to late</h3><canvas id="cPath" width="560" height="560"></canvas><div class="legend"><span>Start</span><span class="ramp" style="background:linear-gradient(90deg,#f5a3a6,#d7262d,#4a0a0d)"></span><span>End</span></div></div>'+
+  '<div><h3>Where it spent time</h3><canvas id="cHeat" width="560" height="560"></canvas><div class="legend"><span>Rarely</span><span class="ramp" style="background:linear-gradient(90deg,#fdf1f1,#f08a8e,#d7262d,#5b0a0e)"></span><span>Often</span></div></div></div>'+
+  '<div class="spd"><h3>Speed over time (cm/s), dashed line = immobility threshold</h3><div class="fig"><svg id="cSpd" role="img" aria-label="Speed over time"></svg></div></div>'+
+  '<div class="exp"><button class="btn" id="dl" type="button">Download CSV</button><button class="btn" id="cp" type="button">Copy CSV</button><span class="status" id="expS"></span></div>';
+  drawPath(R);drawHeat(R);
+  const svg=$('cSpd'),draw=()=>drawSpeed(svg,R);new ResizeObserver(draw).observe(svg);draw();
+  $('dl').addEventListener('click',()=>{try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv(R)],{type:'text/csv'}));a.download='arenatrack.csv';a.click();$('expS').textContent='Download started. If nothing happens here, use Copy CSV.'}catch(e){$('expS').textContent='Downloads are blocked here. Use Copy CSV.'}});
+  $('cp').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(csv(R));$('expS').textContent='CSV copied to clipboard.'}catch(e){$('expS').textContent='Copy was blocked by the browser.'}});
+  $('results').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
+}
+function arenaFrame(c,R){
+  const W=c.width,p=28,s=W-2*p,k=s/Math.max(R.aw,R.ah),w=R.aw*k,h=R.ah*k,ox=(W-w)/2,oy=(W-h)/2,x=c.getContext('2d');
+  x.clearRect(0,0,W,W);x.fillStyle='#eceae4';x.fillRect(ox,oy,w,h);
+  x.strokeStyle='#8f8d86';x.lineWidth=2;x.strokeRect(ox,oy,w,h);x.setLineDash([6,5]);x.strokeRect(ox+R.mx*k,oy+R.my*k,w-2*R.mx*k,h-2*R.my*k);x.setLineDash([]);
+  return{x,k,ox,oy,w,h};
+}
+function mix(a,b,t){return a.map((v,i)=>Math.round(v+(b[i]-v)*t))}
+function ramp(stops,t){t=Math.max(0,Math.min(1,t));const n=stops.length-1,i=Math.min(n-1,Math.floor(t*n));return mix(stops[i],stops[i+1],t*n-i)}
+function drawPath(R){
+  const {x,k,ox,oy}=arenaFrame($('cPath'),R),st=[[245,163,166],[215,38,45],[74,10,13]];x.lineWidth=2;x.lineCap='round';
+  for(let i=1;i<R.n;i++){const a=R.pts[i-1],b=R.pts[i];if(!a||!b)continue;const c=ramp(st,i/R.n);x.strokeStyle='rgb('+c+')';x.beginPath();x.moveTo(ox+a.x*k,oy+a.y*k);x.lineTo(ox+b.x*k,oy+b.y*k);x.stroke()}
+}
+function drawHeat(R){
+  const {x,k,ox,oy,w,h}=arenaFrame($('cHeat'),R),B=20,grid=new Float32Array(B*B);let mxv=0;
+  for(const p of R.pts){if(!p)continue;const i=Math.min(B-1,Math.max(0,Math.floor(p.x/R.aw*B))),j=Math.min(B-1,Math.max(0,Math.floor(p.y/R.ah*B)));grid[j*B+i]++}
+  for(const v of grid)mxv=Math.max(mxv,v);const st=[[253,241,241],[240,138,142],[215,38,45],[91,10,14]];
+  for(let j=0;j<B;j++)for(let i=0;i<B;i++){const v=grid[j*B+i];if(!v)continue;x.fillStyle='rgb('+ramp(st,Math.sqrt(v/mxv))+')';x.fillRect(ox+i*w/B,oy+j*h/B,w/B+0.5,h/B+0.5)}
+  x.strokeStyle='#8f8d86';x.lineWidth=2;x.strokeRect(ox,oy,w,h);x.setLineDash([6,5]);x.strokeRect(ox+R.mx*k,oy+R.my*k,w-2*R.mx*k,h-2*R.my*k);
+}
+function drawSpeed(svg,R){
+  const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;const L=40,B=26,T=8,Rr=8,pw=W-L-Rr,ph=H-T-B;
+  let top=Math.max(5,...R.sm.filter(v=>v!=null));top=Math.ceil(top/5)*5;
+  const X=i=>L+i/(R.n-1)*pw,Y=v=>T+ph-v/top*ph;let d='',pen=false;
+  R.sm.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1);pen=true});
+  const ink=getComputedStyle(document.body).color,ticks=[0,top/2,top],tt=W<520?[0,R.dur]:[0,R.dur/4,R.dur/2,3*R.dur/4,R.dur];
+  svg.innerHTML=ticks.map(v=>'<line x1="'+L+'" x2="'+(W-Rr)+'" y1="'+Y(v)+'" y2="'+Y(v)+'" stroke="currentColor" stroke-opacity=".12"/><text x="'+(L-6)+'" y="'+(Y(v)+4)+'" text-anchor="end" font-size="12" fill="currentColor" fill-opacity=".6">'+v+'</text>').join('')+
+   tt.map((s,j)=>'<text x="'+X(s/R.dur*(R.n-1))+'" y="'+(H-6)+'" text-anchor="'+(j===0?'start':j===tt.length-1?'end':'middle')+'" font-size="12" fill="currentColor" fill-opacity=".6">'+Math.round(s)+' s</text>').join('')+
+   '<line x1="'+L+'" x2="'+(W-Rr)+'" y1="'+Y(+$('imm').value)+'" y2="'+Y(+$('imm').value)+'" stroke="#d7262d" stroke-dasharray="5 4" stroke-width="1.5"/>'+
+   '<path d="'+d+'" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>';
+  svg.style.color=ink;
+}
+function csv(R){
+  const cz=(p)=>p&&p.x>R.mx&&p.x<R.aw-R.mx&&p.y>R.my&&p.y<R.ah-R.my?'center':p?'periphery':'';
+  const rows=['frame,time_s,x_cm,y_cm,tracked,speed_cm_s,zone'];
+  R.pts.forEach((p,i)=>rows.push([i,(i/R.fps).toFixed(3),p?p.x.toFixed(2):'',p?p.y.toFixed(2):'',p?1:0,R.sm[i]!=null?R.sm[i].toFixed(2):'',cz(p)].join(',')));
+  return rows.join('\n');
+}
+S.roi=defaultRoi();preview();
+}
+</script>
+</body>
+</html>
